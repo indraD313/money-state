@@ -775,7 +775,7 @@
     <div class="note">
         Setiap pemasukan otomatis membentuk dua saldo: 40% Tabungan dan 60% Uang Aman Diambil.
         Riwayat bulanan dihitung dari semua transaksi yang tersimpan di JSON, sehingga bulan sebelumnya tetap muncul saat berganti bulan.
-        Riwayat awal dimuat dari JSON di sebelah halaman ini. Gunakan Unduh JSON untuk menyimpan salinan riwayat terbaru.
+        Transaksi langsung tersimpan di JSON di sebelah halaman ini. Gunakan Unduh JSON untuk membuat salinan.
     </div>
 
 </div>
@@ -790,10 +790,6 @@ const JSON_FILE_NAME = "freelance-money-data.json";
 const DATA_URL = new URL("./" + JSON_FILE_NAME, location.href);
 const CURRENCY = "$";
 
-let baseTransactions = [];
-let baseIds = new Set();
-let savedChanges = new Map();
-let pendingChanges = new Map();
 let dataReady = false;
 let busy = false;
 
@@ -836,106 +832,69 @@ function normalizeData(parsed) {
 
 /* ---------- Penyimpanan transaksi ---------- */
 
-function readChanges(update) {
-    return new Promise((resolve, reject) => {
-        const request = indexedDB.open("freelance-money-transactions", 1);
-
-        request.onupgradeneeded = () => request.result.createObjectStore("changes");
-        request.onerror = () => reject(request.error);
-        request.onblocked = () => reject(new Error("STORAGE_BLOCKED"));
-        request.onsuccess = () => {
-            const db = request.result;
-            const transaction = db.transaction("changes", update ? "readwrite" : "readonly");
-            const store = transaction.objectStore("changes");
-            const entry = store.get(DATA_URL.pathname);
-            let changes;
-            let failure;
-
-            entry.onsuccess = () => {
-                changes = new Map(entry.result);
-                if (!update) return;
-
-                try {
-                    update(changes);
-                    store.put([...changes], DATA_URL.pathname);
-                } catch (error) {
-                    failure = error;
-                    transaction.abort();
-                }
-            };
-
-            transaction.oncomplete = () => {
-                db.close();
-                resolve(changes);
-            };
-            transaction.onabort = () => {
-                db.close();
-                reject(failure || transaction.error || new Error("STORAGE_ABORTED"));
-            };
-        };
-    });
+async function responseError(response) {
+    const problem = await response.json().catch(() => null);
+    return new Error(problem?.code || "HTTP_" + response.status);
 }
 
-function mergeTransactions(changes) {
-    const transactions = new Map(baseTransactions.map(t => [String(t.id), t]));
-    for (const [id, transaction] of changes) {
-        if (transaction === null) transactions.delete(id);
-        // Jika backup sudah menggantikan JSON sumber, pakai versi dari file.
-        else if (!transactions.has(id)) transactions.set(id, transaction);
+async function readJson() {
+    const response = await fetch(DATA_URL, { cache: "no-store" });
+    if (!response.ok) throw await responseError(response);
+
+    const revision = response.headers.get("ETag");
+    if (!revision || !/^"[a-f0-9]{64}"$/.test(revision)) throw new Error("LOCAL_SERVER_REQUIRED");
+
+    const parsed = await response.json().catch(() => { throw new Error("INVALID_JSON"); });
+    if (!parsed || !Array.isArray(parsed.transactions)
+        || parsed.transactions.some(transaction => !transaction || transaction.id == null)) {
+        throw new Error("INVALID_JSON");
     }
-    return [...transactions.values()];
+    return { parsed, revision };
 }
 
 async function applyChange(update) {
-    let proposed;
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const { parsed, revision } = await readJson();
+        data.transactions = normalizeData(parsed).transactions;
+        const transactions = update(data.transactions);
+        const response = await fetch(DATA_URL, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "If-Match": revision },
+            body: JSON.stringify({ ...parsed, transactions })
+        });
 
-    function buildChanges(changes) {
-        for (const [id, transaction] of pendingChanges) changes.set(id, transaction);
-        const transactions = mergeTransactions(changes);
-        const next = update(transactions);
-        const nextIds = new Set(next.map(t => String(t.id)));
+        if (response.status === 412) continue;
+        if (response.status !== 204) throw await responseError(response);
 
-        for (const transaction of transactions) {
-            const id = String(transaction.id);
-            if (!nextIds.has(id)) changes.set(id, null);
-        }
-
-        for (const transaction of next) {
-            const id = String(transaction.id);
-            if (!baseIds.has(id)) changes.set(id, transaction);
-        }
-        proposed = changes;
+        data.transactions = transactions;
+        return;
     }
 
-    try {
-        savedChanges = await readChanges(buildChanges);
-        pendingChanges.clear();
-    } catch (error) {
-        if (error.message === "INSUFFICIENT_FUNDS") throw error;
-
-        console.warn("Penyimpanan browser gagal:", error);
-        if (!proposed) buildChanges(new Map([...savedChanges, ...pendingChanges]));
-
-        pendingChanges = proposed;
-        data.transactions = mergeTransactions(pendingChanges);
-        setStatus(error.name === "QuotaExceededError"
-            ? "Penyimpanan browser penuh. Perubahan hanya ada di tab ini. Unduh JSON sebelum menutup halaman."
-            : "Penyimpanan browser gagal. Perubahan hanya ada di tab ini. Unduh JSON sebelum menutup halaman.");
-        return false;
-    }
-
-    data.transactions = mergeTransactions(savedChanges);
-    return true;
+    throw new Error("FILE_CHANGED");
 }
 
-function handleError(error) {
+function handleError(error, writing) {
     if (error.message === "INSUFFICIENT_FUNDS") {
         alert(error.detail);
         return;
     }
 
     console.error(error);
-    setStatus("Gagal menerapkan perubahan. Data yang sudah dimuat tetap tersedia.");
+    const messages = {
+        JSON_NOT_FOUND: "JSON belum ditemukan. Letakkan file itu di sebelah index.html.",
+        INVALID_JSON: "Format JSON tidak valid. Periksa isi file sebelum melanjutkan.",
+        INVALID_SOURCE_JSON: "Format JSON tidak valid. Periksa isi file sebelum melanjutkan.",
+        FILE_CHANGED: "JSON berubah bersamaan. Coba simpan lagi.",
+        DISK_FULL: "Penyimpanan drive penuh. Kosongkan ruang lalu coba lagi.",
+        FILE_NOT_WRITABLE: "JSON terkunci atau folder tidak bisa ditulis. Tutup aplikasi yang mengunci file atau gunakan folder yang bisa ditulis.",
+        JSON_TOO_LARGE: "Ukuran riwayat melebihi batas simpan.",
+        LOCAL_SERVER_REQUIRED: "Jalankan Buka-Money-State.cmd dan buka alamat yang tertera."
+    };
+
+    const reason = messages[error.message] || (error instanceof SyntaxError
+        ? messages.INVALID_JSON
+        : "Periksa apakah server lokal masih berjalan.");
+    setStatus((writing ? "Gagal menyimpan perubahan. " : "Gagal memuat riwayat. ") + reason);
 }
 
 function saveToFile() {
@@ -958,54 +917,18 @@ async function reloadData() {
     setStatus("Memuat " + JSON_FILE_NAME + "…");
 
     try {
-        const response = await fetch(DATA_URL, { cache: "no-store" });
-        if (response.status === 404) throw new Error("JSON_NOT_FOUND");
-        if (!response.ok) throw new Error("HTTP " + response.status);
-
-        const parsed = await response.json();
-        if (!parsed || !Array.isArray(parsed.transactions)) throw new Error("INVALID_JSON");
-
-        baseTransactions = normalizeData(parsed).transactions;
-        baseIds = new Set(baseTransactions.map(t => String(t.id)));
+        if (location.protocol === "file:") throw new Error("LOCAL_SERVER_REQUIRED");
+        const { parsed } = await readJson();
+        data.transactions = normalizeData(parsed).transactions;
         dataReady = true;
-
-        let status = "Data dimuat dari " + JSON_FILE_NAME + ". Perubahan disimpan di browser ini.";
-        try {
-            savedChanges = await readChanges();
-        } catch (error) {
-            console.warn("Penyimpanan browser tidak bisa dibaca:", error);
-            status = "JSON dimuat, tetapi penyimpanan browser tidak bisa dibaca.";
-        }
-
-        if (pendingChanges.size) status = "Perubahan belum tersimpan di browser. Unduh JSON sebelum menutup halaman.";
-        data.transactions = mergeTransactions(new Map([...savedChanges, ...pendingChanges]));
-        setStatus(status);
+        setStatus("Data dimuat dari " + JSON_FILE_NAME + ". Perubahan otomatis ditulis ke file ini.");
     } catch (error) {
-        console.warn("Gagal memuat JSON:", error);
-
-        let status = "Gagal membaca " + JSON_FILE_NAME + ".";
-        if (location.protocol === "file:") {
-            status = "Buka halaman lewat localhost atau HTTPS agar file JSON di sebelahnya bisa dibaca.";
-        } else if (error.message === "JSON_NOT_FOUND") {
-            status = "Letakkan " + JSON_FILE_NAME + " di folder yang sama dengan index.html, lalu klik Muat Ulang JSON.";
-        } else if (error instanceof SyntaxError || error.message === "INVALID_JSON") {
-            status = "Format JSON tidak valid. Periksa isinya, lalu klik Muat Ulang JSON.";
-        }
-
-        if (dataReady) status += " Data terakhir masih tersedia di halaman ini.";
-        if (pendingChanges.size) status += " Unduh JSON untuk menyimpan perubahan.";
-        setStatus(status);
+        handleError(error, false);
     } finally {
         busy = false;
         render();
     }
 }
-
-window.addEventListener("beforeunload", event => {
-    if (!pendingChanges.size) return;
-    event.preventDefault();
-    event.returnValue = "";
-});
 
 /* ---------- Transaksi ---------- */
 
@@ -1180,7 +1103,7 @@ async function addTransaction() {
     await updateTransactions(transactions => {
         if (type === "expense") checkExpenseBalance(transactions, source, amount);
         return [...transactions, transaction];
-    }, "Transaksi tersimpan di browser ini.", () => {
+    }, "Transaksi tersimpan di " + JSON_FILE_NAME + ".", () => {
         document.getElementById("description").value = "";
         document.getElementById("amount").value = "";
         document.getElementById("note").value = "";
@@ -1193,24 +1116,29 @@ async function removeTransaction(id) {
 
     await updateTransactions(
         transactions => transactions.filter(t => String(t.id) !== id),
-        "Transaksi dihapus dari riwayat di browser ini."
+        "Transaksi dihapus dari " + JSON_FILE_NAME + "."
     );
 }
 
 async function clearAll() {
     if (busy || !dataReady || data.transactions.length === 0) return;
-    if (!confirm("Hapus semua transaksi dari riwayat di browser ini?")) return;
+    if (!confirm("Hapus semua transaksi yang sedang ditampilkan dari file JSON?")) return;
 
-    await updateTransactions(() => [], "Riwayat di browser ini dikosongkan.");
+    const displayedIds = new Set(data.transactions.map(t => String(t.id)));
+    await updateTransactions(
+        transactions => transactions.filter(t => !displayedIds.has(String(t.id))),
+        "Transaksi yang ditampilkan sudah dihapus dari " + JSON_FILE_NAME + "."
+    );
 }
 
 async function updateTransactions(update, message, afterUpdate) {
     busy = true;
     try {
-        if (await applyChange(update)) setStatus(message);
+        await applyChange(update);
+        setStatus(message);
         if (afterUpdate) afterUpdate();
     } catch (error) {
-        handleError(error);
+        handleError(error, true);
     } finally {
         busy = false;
         render();
