@@ -607,6 +607,8 @@
 
     <div class="toolbar">
         <button class="primary" onclick="saveToFile()">Unduh JSON</button>
+        <button id="connectFileBtn" onclick="connectFile()" hidden>Hubungkan File JSON</button>
+        <button id="createFileBtn" onclick="createFile()" hidden>Buat JSON Baru</button>
         <button onclick="reloadData()">Muat Ulang JSON</button>
         <button onclick="exportCSV()">Export CSV</button>
         <button onclick="clearAll()">Hapus Semua Data</button>
@@ -775,7 +777,7 @@
     <div class="note">
         Setiap pemasukan otomatis membentuk dua saldo: 40% Tabungan dan 60% Uang Aman Diambil.
         Riwayat bulanan dihitung dari semua transaksi yang tersimpan di JSON, sehingga bulan sebelumnya tetap muncul saat berganti bulan.
-        Transaksi langsung tersimpan di JSON di sebelah halaman ini. Gunakan Unduh JSON untuk membuat salinan.
+        Transaksi langsung tersimpan di JSON: lewat server lokal (Buka-Money-State.cmd), atau saat dibuka dari GitHub Pages, langsung ke file JSON di komputer kamu yang dipilih lewat Hubungkan File JSON (Chrome/Edge di laptop/PC). Gunakan Unduh JSON untuk membuat salinan.
     </div>
 
 </div>
@@ -792,6 +794,13 @@ const CURRENCY = "$";
 
 let dataReady = false;
 let busy = false;
+
+// "server" = server lokal (Buka-Money-State.cmd), "file" = File System Access API
+// (dipakai saat halaman dibuka dari hosting statis seperti GitHub Pages).
+let storageMode = null;
+let fileHandle = null;
+const FS_SUPPORTED = "showOpenFilePicker" in window;
+const JSON_PICKER_TYPES = [{ description: "File JSON", accept: { "application/json": [".json"] } }];
 
 /* ---------- Helper tampilan ---------- */
 
@@ -845,14 +854,147 @@ async function readJson() {
     if (!revision || !/^"[a-f0-9]{64}"$/.test(revision)) throw new Error("LOCAL_SERVER_REQUIRED");
 
     const parsed = await response.json().catch(() => { throw new Error("INVALID_JSON"); });
+    return { parsed: validateParsed(parsed), revision };
+}
+
+function validateParsed(parsed) {
     if (!parsed || !Array.isArray(parsed.transactions)
         || parsed.transactions.some(transaction => !transaction || transaction.id == null)) {
         throw new Error("INVALID_JSON");
     }
-    return { parsed, revision };
+    return parsed;
+}
+
+// Server lokal tidak ada (mis. GitHub Pages: tidak bisa PUT, ETag beda format).
+function isServerUnavailable(error) {
+    return error instanceof TypeError
+        || ["LOCAL_SERVER_REQUIRED", "HTTP_404", "HTTP_405"].includes(error.message);
+}
+
+/* ---------- Mode file: tulis langsung ke JSON di komputer ---------- */
+
+function handleStore(mode, action) {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open("freelance-money-split", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("handles");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction("handles", mode);
+            const request = action(tx.objectStore("handles"));
+            tx.oncomplete = () => { db.close(); resolve(request.result); };
+            tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+    });
+}
+
+const loadSavedHandle = () => handleStore("readonly", s => s.get("dataFile")).catch(() => null);
+const rememberHandle = handle => handleStore("readwrite", s => s.put(handle, "dataFile")).catch(console.error);
+
+async function readFileJson() {
+    const text = await (await fileHandle.getFile()).text();
+    if (!text.trim()) return { version: 1, transactions: [] };
+
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { throw new Error("INVALID_JSON"); }
+    return validateParsed(parsed);
+}
+
+async function writeFileJson(content) {
+    // createWritable menulis ke file sementara lalu mengganti file asli saat close(),
+    // jadi file tidak rusak setengah jalan kalau ada error.
+    const writable = await fileHandle.createWritable();
+    await writable.write(JSON.stringify(content, null, 2) + "\n");
+    await writable.close();
+}
+
+async function loadFromFileHandle(fromClick) {
+    if (!FS_SUPPORTED) throw new Error("FS_UNSUPPORTED");
+    if (!fileHandle) fileHandle = await loadSavedHandle();
+
+    if (!fileHandle) {
+        dataReady = false;
+        setStatus("Server lokal tidak ditemukan (mis. dibuka dari GitHub Pages). Klik “Hubungkan File JSON” dan pilih "
+            + JSON_FILE_NAME + " di komputer kamu, atau “Buat JSON Baru”.");
+        return;
+    }
+
+    let permission = await fileHandle.queryPermission({ mode: "readwrite" });
+    if (permission === "prompt" && fromClick) {
+        permission = await fileHandle.requestPermission({ mode: "readwrite" });
+    }
+    if (permission !== "granted") {
+        dataReady = false;
+        setStatus("Klik “Hubungkan File JSON” untuk memberi izin baca-tulis ke " + fileHandle.name + ".");
+        return;
+    }
+
+    data.transactions = normalizeData(await readFileJson()).transactions;
+    dataReady = true;
+    setStatus("Terhubung ke " + fileHandle.name + " di komputer kamu. Perubahan otomatis ditulis ke file ini.");
+}
+
+async function connectFile() {
+    if (busy) return;
+    busy = true;
+
+    try {
+        if (!FS_SUPPORTED) throw new Error("FS_UNSUPPORTED");
+        const saved = fileHandle || await loadSavedHandle();
+
+        if (saved && await saved.queryPermission({ mode: "readwrite" }) !== "granted") {
+            // Sudah pernah dipilih, tinggal minta izin lagi (browser minta ulang tiap sesi).
+            fileHandle = saved;
+        } else {
+            const [picked] = await window.showOpenFilePicker({ types: JSON_PICKER_TYPES });
+            fileHandle = picked;
+            await rememberHandle(picked);
+        }
+
+        await loadFromFileHandle(true);
+    } catch (error) {
+        if (error.name !== "AbortError") handleError(error, false);
+    } finally {
+        busy = false;
+        render();
+    }
+}
+
+async function createFile() {
+    if (busy) return;
+    busy = true;
+
+    try {
+        if (!FS_SUPPORTED) throw new Error("FS_UNSUPPORTED");
+        fileHandle = await window.showSaveFilePicker({
+            suggestedName: JSON_FILE_NAME,
+            types: JSON_PICKER_TYPES
+        });
+        await rememberHandle(fileHandle);
+
+        // Kalau yang dipilih ternyata file lama berisi data, jangan ditimpa kosong.
+        const existing = await (await fileHandle.getFile()).text();
+        if (!existing.trim()) await writeFileJson({ version: 1, transactions: [] });
+
+        await loadFromFileHandle(true);
+    } catch (error) {
+        if (error.name !== "AbortError") handleError(error, true);
+    } finally {
+        busy = false;
+        render();
+    }
 }
 
 async function applyChange(update) {
+    if (storageMode === "file") {
+        // Baca ulang dulu supaya perubahan dari tab lain tidak tertimpa.
+        const parsed = await readFileJson();
+        const transactions = update(normalizeData(parsed).transactions);
+        await writeFileJson({ ...parsed, transactions });
+        data.transactions = transactions;
+        return;
+    }
+
     for (let attempt = 0; attempt < 4; attempt++) {
         const { parsed, revision } = await readJson();
         data.transactions = normalizeData(parsed).transactions;
@@ -888,12 +1030,22 @@ function handleError(error, writing) {
         DISK_FULL: "Penyimpanan drive penuh. Kosongkan ruang lalu coba lagi.",
         FILE_NOT_WRITABLE: "JSON terkunci atau folder tidak bisa ditulis. Tutup aplikasi yang mengunci file atau gunakan folder yang bisa ditulis.",
         JSON_TOO_LARGE: "Ukuran riwayat melebihi batas simpan.",
-        LOCAL_SERVER_REQUIRED: "Jalankan Buka-Money-State.cmd dan buka alamat yang tertera."
+        LOCAL_SERVER_REQUIRED: "Jalankan Buka-Money-State.cmd dan buka alamat yang tertera.",
+        FS_UNSUPPORTED: "Browser ini belum bisa menulis langsung ke file di komputer. Buka pakai Chrome atau Edge di laptop/PC, atau jalankan Buka-Money-State.cmd."
+    };
+    const fileErrors = {
+        NotAllowedError: "Izin ke file JSON belum diberikan. Klik “Hubungkan File JSON” lagi.",
+        NotFoundError: "File JSON tidak ditemukan (dipindah atau dihapus?). Klik “Hubungkan File JSON” untuk memilih ulang.",
+        NoModificationAllowedError: messages.FILE_NOT_WRITABLE,
+        InvalidStateError: "File JSON berubah dari luar. Klik Muat Ulang JSON lalu coba lagi.",
+        QuotaExceededError: messages.DISK_FULL
     };
 
-    const reason = messages[error.message] || (error instanceof SyntaxError
+    const reason = messages[error.message] || fileErrors[error.name] || (error instanceof SyntaxError
         ? messages.INVALID_JSON
-        : "Periksa apakah server lokal masih berjalan.");
+        : storageMode === "file"
+            ? "Coba klik “Hubungkan File JSON” lagi."
+            : "Periksa apakah server lokal masih berjalan.");
     setStatus((writing ? "Gagal menyimpan perubahan. " : "Gagal memuat riwayat. ") + reason);
 }
 
@@ -917,11 +1069,23 @@ async function reloadData() {
     setStatus("Memuat " + JSON_FILE_NAME + "…");
 
     try {
-        if (location.protocol === "file:") throw new Error("LOCAL_SERVER_REQUIRED");
-        const { parsed } = await readJson();
-        data.transactions = normalizeData(parsed).transactions;
-        dataReady = true;
-        setStatus("Data dimuat dari " + JSON_FILE_NAME + ". Perubahan otomatis ditulis ke file ini.");
+        if (storageMode !== "file") {
+            try {
+                if (location.protocol === "file:") throw new Error("LOCAL_SERVER_REQUIRED");
+                const { parsed } = await readJson();
+                storageMode = "server";
+                data.transactions = normalizeData(parsed).transactions;
+                dataReady = true;
+                setStatus("Data dimuat dari " + JSON_FILE_NAME + ". Perubahan otomatis ditulis ke file ini.");
+                return;
+            } catch (error) {
+                // Kalau server lokal pernah jalan, error-nya ditampilkan apa adanya.
+                if (storageMode === "server" || !isServerUnavailable(error)) throw error;
+                storageMode = "file";
+            }
+        }
+
+        await loadFromFileHandle(false);
     } catch (error) {
         handleError(error, false);
     } finally {
@@ -1236,7 +1400,16 @@ function renderHistory() {
     }).join("");
 }
 
+function updateToolbar() {
+    const fileMode = storageMode === "file";
+    const connectButton = document.getElementById("connectFileBtn");
+    connectButton.hidden = !fileMode;
+    connectButton.textContent = dataReady ? "Ganti File JSON" : "Hubungkan File JSON";
+    document.getElementById("createFileBtn").hidden = !fileMode || dataReady;
+}
+
 function render() {
+    try { updateToolbar(); } catch (error) { console.error(error); }
     // Setiap panel dipisah supaya error di satu bagian tidak mematikan yang lain.
     try { updateSummary(); } catch (error) { console.error(error); }
     try { renderMonthlyHistory(); } catch (error) { console.error(error); }
