@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "transactions": [
+    {
+      "id": "1791283729375_dp8eut4gllt",
+      "date": "2026-10-06T10:48:49.375Z",
+      "type": "income",
+      "description": "Paypal",
+      "amount": 323.65,
+      "currency": "$",
+      "category": "",
+      "source": "",
+      "note": ""
+    },
+    {
+      "id": "1791283785044_xhpz23f3go",
+      "date": "2026-10-06T10:49:45.044Z",
+      "type": "expense",
+      "description": "Kebutuhan",
+      "amount": 64.2,
+      "currency": "$",
+      "category": "Kebutuhan + Operasional",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1792403261359_mzhdhohnfq",
+      "date": "2026-10-19T09:47:41.359Z",
+      "type": "expense",
+      "description": "Beli Effect 3D stroke",
+      "amount": 4.63,
+      "currency": "$",
+      "category": "Kebutuhan + Operasional",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1792577073890_c2j39ptsb4",
+      "date": "2026-10-21T10:04:33.890Z",
+      "type": "expense",
+      "description": "Pembayaran kuliah wifi dll",
+      "amount": 85,
+      "currency": "$",
+      "category": "Kebutuhan + Operasional",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1793552895851_xx8g4za0nzb",
+      "date": "2026-11-01T17:08:15.851Z",
+      "type": "expense",
+      "description": "Nitro Discord",
+      "amount": 5.82,
+      "currency": "$",
+      "category": "Fun",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1793552926280_ozxun5the8",
+      "date": "2026-11-01T17:08:46.280Z",
+      "type": "income",
+      "description": "MV Kofeynaya Tier 2",
+      "amount": 70.37,
+      "currency": "$",
+      "category": "",
+      "source": "",
+      "note": ""
+    },
+    {
+      "id": "1793552954374_4l5im7d508e",
+      "date": "2026-11-01T17:09:14.374Z",
+      "type": "income",
+      "description": "MV Atlan - Tier 1",
+      "amount": 49.53,
+      "currency": "$",
+      "category": "",
+      "source": "",
+      "note": ""
+    },
+    {
+      "id": "1793588863054_qyob4pfy5c",
+      "date": "2026-11-02T03:07:43.054Z",
+      "type": "income",
+      "description": "MV Ashral Nishimoto - Tier 3",
+      "amount": 169.57,
+      "currency": "$",
+      "category": "",
+      "source": "",
+      "note": ""
+    },
+    {
+      "id": "1793590530866_t4wmgv5tsl",
+      "date": "2026-11-02T03:35:30.866Z",
+      "type": "expense",
+      "description": "Bayar Laptop + Galih",
+      "amount": 80,
+      "currency": "$",
+      "category": "Kebutuhan + Operasional",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1793681720370_i5jfud2civb",
+      "date": "2026-11-03T04:55:20.370Z",
+      "type": "income",
+      "description": "MV Solukie - Tier 1",
+      "amount": 49.53,
+      "currency": "$",
+      "category": "",
+      "source": "",
+      "note": ""
+    },
+    {
+      "id": "1793787727501_23stc5oj1wu",
+      "date": "2026-11-04T10:22:07.501Z",
+      "type": "expense",
+      "description": "IR bayar Listrik dll",
+      "amount": 40,
+      "currency": "$",
+      "category": "Kebutuhan + Operasional",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1794299101109_f9mfki5jw1s",
+      "date": "2026-11-10T08:25:01.109Z",
+      "type": "expense",
+      "description": "Fix IEM dll",
+      "amount": 35,
+      "currency": "$",
+      "category": "Kebutuhan + Operasional",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1794549028893_gzm5snqy01b",
+      "date": "2026-11-13T05:50:28.893Z",
+      "type": "expense",
+      "description": "CLAUDE",
+      "amount": 20,
+      "currency": "$",
+      "category": "Fun",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1795445196470_gk3nob39nzn",
+      "date": "2026-11-23T14:46:36.470Z",
+      "type": "expense",
+      "description": "bayar wifi dll",
+      "amount": 50,
+      "currency": "$",
+      "category": "Kebutuhan + Operasional",
+      "source": "safe",
+      "note": ""
+    },
+    {
+      "id": "1796256723742_8asx0a8cutv",
+      "date": "2026-12-03T00:12:03.742Z",
+      "type": "income",
+      "description": "Komis YuKun TIer 3",
+      "amount": 108.42,
+      "currency": "$",
+      "category": "",
+      "source": "",
+      "note": ""
+    }
+  ]
+}
